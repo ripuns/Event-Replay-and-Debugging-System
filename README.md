@@ -60,11 +60,11 @@ This is a single NestJS application (a modular monolith), not a microservices ar
 | Authentication | Project-scoped API keys (SHA-256 hashed, never stored raw). JWT scaffolding exists in `src/common/auth/` but is not wired into any route — API keys are the only active auth mechanism. |
 | API documentation | Swagger / OpenAPI |
 | Validation | class-validator, class-transformer |
-| Metrics | Prometheus (`@willsoto/nestjs-prometheus`) — HTTP request counters/latency, queue depth |
+| Metrics | Prometheus (`@willsoto/nestjs-prometheus`) — HTTP request counters/latency, queue depth, scraped by a local Prometheus container |
 | Tracing | OpenTelemetry (auto-instrumented HTTP/Postgres/Redis), exported to a local Jaeger container |
 | Logging | Structured JSON logs (Nest's built-in `ConsoleLogger`), per-request correlation IDs |
 | Testing | Jest — unit specs + real end-to-end tests against live Postgres/Redis/BullMQ (no mocking) |
-| Containerization | Docker Compose (local infra: Postgres, Redis, Flyway, Jaeger). No application Dockerfile yet — see [Project Status](#project-status). |
+| Containerization | Docker Compose (local infra: Postgres, Redis, Flyway, Jaeger, Prometheus). No application Dockerfile yet — see [Project Status](#project-status). |
 
 ---
 
@@ -72,7 +72,7 @@ This is a single NestJS application (a modular monolith), not a microservices ar
 
 - Node.js (v22+ recommended; developed against v24)
 - npm
-- Docker Desktop (runs Postgres, Redis, Flyway, and Jaeger locally)
+- Docker Desktop (runs Postgres, Redis, Flyway, Jaeger, and Prometheus locally)
 - Git
 
 ---
@@ -111,7 +111,7 @@ docker compose up -d
 docker compose ps
 ```
 
-This starts Postgres (port 5433), Redis (6379), Jaeger (UI on 16686, OTLP on 4317/4318), and runs Flyway migrations once via a one-shot container (check `docker compose logs flyway` to confirm they applied).
+This starts Postgres (port 5433), Redis (6379), Jaeger (UI on 16686, OTLP on 4317/4318), Prometheus (UI on 9090, scraping `host.docker.internal:3000/v1/metrics` via `observability/prometheus/prometheus.yml`), and runs Flyway migrations once via a one-shot container (check `docker compose logs flyway` to confirm they applied).
 
 ### 4. Generate the Prisma client
 
@@ -137,6 +137,26 @@ npm run start:prod
 The API is available at `http://localhost:3000`, Swagger docs at `http://localhost:3000/v1/docs`.
 
 ### Seeing it work
+
+You can run the automated walkthrough script once infrastructure (`docker compose up -d`) and the API (`npm run start:dev`) are running:
+
+```bash
+npm run demo:traffic
+```
+
+Or run it directly with optional overrides:
+
+```bash
+API_BASE_URL=http://localhost:3000 CORRELATION_ID=my-trace-run node scripts/exercise-api.mjs
+```
+
+The script calls every API route in order: health/readiness, organization & project bootstrap, API key minting, event-reducer registration (`set`, `append`, `merge`), event ingestion (including a 20-event burst to trigger an async BullMQ snapshot), state reconstruction (cache miss, cache hit, and `?asOfSequence=2`), async replay job polling, and `/v1/metrics`.
+
+After it finishes:
+- Open **Jaeger UI** at `http://localhost:16686`, select service `replaydb-api`, and click **Find Traces** to inspect HTTP, PostgreSQL, Redis, and BullMQ spans.
+- Open **Prometheus UI** at `http://localhost:9090` to query `http_requests_total`, `http_request_duration_seconds_bucket`, and `queue_depth` (raw scrape endpoint is `http://localhost:3000/v1/metrics`).
+
+If you prefer making manual requests instead:
 
 1. `POST /v1/organizations` with `{ "name": "...", "firstProject": { "name": "..." } }` — the only unauthenticated route; bootstraps an org, project, and API key in one call.
 2. Use the returned key as `Authorization: Bearer <key>` for everything else.
@@ -185,6 +205,7 @@ Every route except organization bootstrap and health/metrics requires `Authoriza
 | `npm run test:watch` | Unit tests in watch mode |
 | `npm run test:cov` | Unit tests with coverage |
 | `npm run test:e2e` | Run end-to-end tests against real Postgres/Redis/BullMQ (requires `docker compose up -d`) |
+| `npm run demo:traffic` | Run [scripts/exercise-api.mjs](scripts/exercise-api.mjs) against a running server to exercise every API endpoint and populate Jaeger traces and Prometheus metrics |
 
 ---
 

@@ -41,3 +41,13 @@ A second, small `-r` preload (loaded **before** `ts-node/register`) that exists 
 - **Metrics**: Prometheus + OpenTelemetry tracing, the more thorough of the offered options, over a metrics-only or logging-only scope for this phase.
 - **Tracing export target**: a local Jaeger container via OTLP (added to `docker-compose.yml`), giving a real UI to inspect traces, over a bare console exporter.
 - **Error response format**: left as-is (`src/common/filters/all-exceptions.filter.ts`'s existing `{ statusCode, message, timestamp, path }` shape) — audited for consistency rather than extended with a new machine-readable error-code field.
+
+## Generating sample traces for Jaeger UI
+
+With local infrastructure (`docker compose up -d`) and the API (`npm run start:dev`) running, execute:
+
+```bash
+npm run demo:traffic
+```
+
+This runs `scripts/exercise-api.mjs` (override target or correlation ID with `API_BASE_URL` / `CORRELATION_ID`), walking through every `/v1` endpoint in order — including Postgres/Redis readiness checks, cache miss vs. cache hit state reconstruction, a 20-event burst that triggers an async BullMQ snapshot job, and a bulk replay job — so you can immediately analyze spans and latencies under service `replaydb-api` at `http://localhost:16686` (Jaeger UI) and query scraped metrics (`http_requests_total`, `http_request_duration_seconds`, `queue_depth`) at `http://localhost:9090` (Prometheus UI, configured via `observability/prometheus/prometheus.yml`).
